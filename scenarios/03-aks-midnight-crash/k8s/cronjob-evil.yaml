@@ -1,0 +1,64 @@
+# THE EVIL CRONJOB
+# This CronJob is intentionally misconfigured to cause resource starvation:
+# - Requests 4GB memory (huge!)
+# - NO MEMORY LIMITS (can grow unbounded)
+# - Runs every 5 minutes (for demo purposes)
+# - Takes ~10 minutes to complete (causes extended pressure)
+#
+# This will cause Kubernetes to OOM-kill lower priority pods (web-api)
+# when the node runs out of memory.
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: data-sync
+  namespace: batch-jobs
+  labels:
+    app: data-sync
+    # This label helps SRE Agent identify it as batch workload
+    workload-type: batch
+spec:
+  # Run every 5 minutes for demo (would be "0 0 * * *" for midnight in production)
+  schedule: "*/5 * * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      template:
+        metadata:
+          labels:
+            app: data-sync
+        spec:
+          restartPolicy: OnFailure
+          containers:
+          - name: data-sync
+            image: busybox
+            command:
+            - sh
+            - -c
+            - |
+              echo "Starting data sync job..."
+              echo "Allocating memory..."
+              
+              # Allocate ~3GB of memory and hold it
+              # This simulates a memory-intensive batch job
+              dd if=/dev/zero of=/tmp/memfile bs=1M count=3072 2>/dev/null
+              
+              echo "Memory allocated. Processing for 10 minutes..."
+              
+              # Simulate long-running work
+              for i in $(seq 1 20); do
+                echo "Processing batch $i/20..."
+                sleep 30
+              done
+              
+              echo "Data sync completed!"
+              rm /tmp/memfile
+            resources:
+              requests:
+                # Request 4GB - this is the problem!
+                memory: "4Gi"
+                cpu: "500m"
+              # NO LIMITS - this is also a problem!
+              # The job can consume unlimited memory
